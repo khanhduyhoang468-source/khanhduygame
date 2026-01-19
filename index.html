@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<title>OX ULTRA</title>
+
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;height:100vh;
+ display:flex;justify-content:center;align-items:center;
+ background:#1e1e1e;color:white;
+ font-family:Arial;transition:.5s;
+}
+.app{display:flex;gap:40px;align-items:center}
+.board{
+ display:grid;
+ grid-template-columns:repeat(3,100px);
+ gap:14px;
+}
+.cell{
+ width:100px;height:100px;
+ background:#fff;border-radius:22px;
+ display:flex;justify-content:center;align-items:center;
+ cursor:pointer;
+}
+.cell img{
+ width:65%;
+ animation:pop .25s ease;
+}
+@keyframes pop{from{transform:scale(0)}to{transform:scale(1)}}
+.panel{width:280px}
+button,input{
+ width:100%;padding:7px;margin:4px 0;
+}
+.overlay{
+ position:fixed;inset:0;
+ background:rgba(0,0,0,.6);
+ display:none;justify-content:center;align-items:center;
+ z-index:10;
+}
+.shop{
+ background:#111;width:420px;
+ max-height:90vh;overflow:auto;
+ padding:15px;border-radius:18px;
+}
+.inv-item{
+ display:inline-block;margin:6px;
+ cursor:pointer;text-align:center;
+}
+.inv-item img{
+ width:50px;height:50px;border-radius:10px;
+}
+.glow{animation:glow 1s infinite alternate}
+@keyframes glow{
+ from{filter:drop-shadow(0 0 5px gold)}
+ to{filter:drop-shadow(0 0 15px gold)}
+}
+@media(max-width:768px){
+ .app{flex-direction:column}
+}
+</style>
+</head>
+
+<body>
+<div class="app">
+
+<div class="board" id="board"></div>
+
+<div class="panel">
+<h2>🎮 OX ULTRA</h2>
+<p id="status">Lượt X</p>
+<p>💰 Coin: <span id="coin">0</span></p>
+
+<input id="codeInput" placeholder="Nhập code">
+<button onclick="redeem()">🎁 Nhận code</button>
+
+<button onclick="setMode('pvp')">👥 2 Người</button>
+<button onclick="setMode('bot_easy')">🤖 Bot Dễ</button>
+<button onclick="setMode('bot_hard')">🤖 Bot Khó</button>
+
+<button onclick="openShop()">🛒 Shop</button>
+<button onclick="openInventory()">🎒 Kho skin / nền</button>
+
+<button onclick="uploadSkin('x')">📤 Upload skin X</button>
+<button onclick="uploadSkin('o')">📤 Upload skin O</button>
+<button onclick="uploadBG()">📤 Upload nền</button>
+
+<button onclick="resetGame()">🔁 Chơi lại</button>
+
+<input type="file" id="fileInput" accept="image/*" hidden>
+</div>
+</div>
+
+<!-- SHOP -->
+<div class="overlay" id="shopOverlay">
+<div class="shop">
+<h2>🛒 SHOP</h2>
+<button onclick="openChest()">🎁 Mở rương (50 coin)</button>
+<p id="chestResult"></p>
+<button onclick="closeShop()">❌ Đóng</button>
+</div>
+</div>
+
+<!-- INVENTORY -->
+<div class="overlay" id="inventoryOverlay">
+<div class="shop">
+<h2>🎒 KHO CỦA BẠN</h2>
+
+<h3>❌ Skin X</h3>
+<div id="invX"></div>
+
+<h3>⭕ Skin O</h3>
+<div id="invO"></div>
+
+<h3>🎨 Nền</h3>
+<div id="invBG"></div>
+
+<button onclick="closeInventory()">❌ Đóng</button>
+</div>
+</div>
+
+<script>
+/* ===== DATA ===== */
+const rarities=["Common","Rare","Epic","Legendary"];
+
+const skinsX=[],skinsO=[],backgrounds=[];
+for(let i=1;i<=100;i++){
+ skinsX.push({id:"X"+i,img:`https://api.dicebear.com/7.x/shapes/svg?seed=X${i}`,rarity:rarities[Math.floor(Math.random()*4)]});
+ skinsO.push({id:"O"+i,img:`https://api.dicebear.com/7.x/shapes/svg?seed=O${i}`,rarity:rarities[Math.floor(Math.random()*4)]});
+ backgrounds.push({img:`https://picsum.photos/seed/bg${i}/900/700`});
+}
+
+/* ===== STATE ===== */
+const boardDiv=document.getElementById("board");
+const statusText=document.getElementById("status");
+const coinText=document.getElementById("coin");
+
+let board=["","","","","","","","",""];
+let turn="X",gameOver=false,mode="bot_easy";
+
+let coin=+localStorage.getItem("coin")||0;
+let usedCodes=JSON.parse(localStorage.getItem("usedCodes"))||[];
+
+let ownedX=JSON.parse(localStorage.getItem("ownedX"))||["X1"];
+let ownedO=JSON.parse(localStorage.getItem("ownedO"))||["O1"];
+let ownedBG=JSON.parse(localStorage.getItem("ownedBG"))||[];
+
+let customX=JSON.parse(localStorage.getItem("customX"))||[];
+let customO=JSON.parse(localStorage.getItem("customO"))||[];
+
+let currentSkinX=skinsX[0];
+let currentSkinO=skinsO[0];
+
+coinText.innerText=coin;
+
+/* ===== INIT ===== */
+for(let i=0;i<9;i++){
+ let c=document.createElement("div");
+ c.className="cell";
+ c.onclick=()=>move(i);
+ boardDiv.appendChild(c);
+}
+
+/* ===== GAME ===== */
+function move(i){
+ if(board[i]||gameOver) return;
+ board[i]=turn;
+ render();
+ if(win(turn)){end(turn+" thắng");return}
+ if(board.every(c=>c)){end("Hòa");return}
+ turn=turn==="X"?"O":"X";
+ statusText.innerText="Lượt "+turn;
+ if(turn==="O" && mode!=="pvp") setTimeout(botMove,300);
+}
+function botMove(){
+ let e=board.map((v,i)=>v==""?i:null).filter(v=>v!=null);
+ let i=mode==="bot_easy"
+ ? e[Math.floor(Math.random()*e.length)]
+ : minimax(board,"O").index;
+ move(i);
+}
+function render(){
+ document.querySelectorAll(".cell").forEach((c,i)=>{
+  c.innerHTML="";
+  if(board[i]){
+   let img=document.createElement("img");
+   let skin=board[i]==="X"?currentSkinX:currentSkinO;
+   img.src=skin.img;
+   if(skin.rarity==="Legendary") img.classList.add("glow");
+   c.appendChild(img);
+  }
+ });
+}
+function win(p){
+ const w=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+ return w.some(x=>x.every(i=>board[i]===p));
+}
+function end(msg){
+ statusText.innerText=msg;
+ coin+=10;save();gameOver=true;
+}
+function resetGame(){
+ board=["","","","","","","","",""];
+ turn="X";gameOver=false;
+ statusText.innerText="Lượt X";
+ render();
+}
+function setMode(m){mode=m;resetGame()}
+
+/* ===== SHOP ===== */
+const shopOverlay=document.getElementById("shopOverlay");
+function openShop(){shopOverlay.style.display="flex"}
+function closeShop(){shopOverlay.style.display="none"}
+function openChest(){
+ if(coin<50) return alert("Không đủ coin");
+ coin-=50;
+ let r=Math.random();
+ if(r<0.33){
+  let s=skinsX[Math.floor(Math.random()*skinsX.length)];
+  if(!ownedX.includes(s.id)) ownedX.push(s.id);
+  currentSkinX=s;
+ }else if(r<0.66){
+  let s=skinsO[Math.floor(Math.random()*skinsO.length)];
+  if(!ownedO.includes(s.id)) ownedO.push(s.id);
+  currentSkinO=s;
+ }else{
+  let bg=backgrounds[Math.floor(Math.random()*backgrounds.length)].img;
+  ownedBG.push(bg);applyBG(bg);
+ }
+ document.getElementById("chestResult").innerText="🎉 Nhận vật phẩm!";
+ save();
+}
+
+/* ===== INVENTORY ===== */
+const invOverlay=document.getElementById("inventoryOverlay");
+function openInventory(){invOverlay.style.display="flex";renderInventory()}
+function closeInventory(){invOverlay.style.display="none"}
+
+function renderInventory(){
+ const x=document.getElementById("invX");
+ const o=document.getElementById("invO");
+ const b=document.getElementById("invBG");
+ x.innerHTML=o.innerHTML=b.innerHTML="";
+
+ ownedX.forEach(id=>{
+  const s=skinsX.find(v=>v.id===id);
+  if(s) x.innerHTML+=`<div class="inv-item" onclick="useSkin('x','${id}')"><img src="${s.img}"></div>`;
+ });
+ customX.forEach((img,i)=>{
+  x.innerHTML+=`<div class="inv-item" onclick="useCustom('x',${i})"><img src="${img}"></div>`;
+ });
+
+ ownedO.forEach(id=>{
+  const s=skinsO.find(v=>v.id===id);
+  if(s) o.innerHTML+=`<div class="inv-item" onclick="useSkin('o','${id}')"><img src="${s.img}"></div>`;
+ });
+ customO.forEach((img,i)=>{
+  o.innerHTML+=`<div class="inv-item" onclick="useCustom('o',${i})"><img src="${img}"></div>`;
+ });
+
+ ownedBG.forEach(bg=>{
+  b.innerHTML+=`<div class="inv-item" onclick="applyBG('${bg}')"><img src="${bg}"></div>`;
+ });
+}
+
+function useSkin(t,id){
+ if(t==="x") currentSkinX=skinsX.find(v=>v.id===id);
+ if(t==="o") currentSkinO=skinsO.find(v=>v.id===id);
+ save();closeInventory();
+}
+function useCustom(t,i){
+ if(t==="x") currentSkinX={img:customX[i],rarity:"Custom"};
+ if(t==="o") currentSkinO={img:customO[i],rarity:"Custom"};
+ save();closeInventory();
+}
+
+/* ===== UPLOAD ===== */
+let uploadType="";
+function uploadSkin(t){
+ uploadType=t;
+ document.getElementById("fileInput").click();
+}
+function uploadBG(){
+ uploadType="bg";
+ document.getElementById("fileInput").click();
+}
+document.getElementById("fileInput").onchange=e=>{
+ const f=e.target.files[0];
+ if(!f) return;
+ const r=new FileReader();
+ r.onload=()=>{
+  if(uploadType==="x") customX.push(r.result);
+  if(uploadType==="o") customO.push(r.result);
+  if(uploadType==="bg"){ownedBG.push(r.result);applyBG(r.result);}
+  save();alert("✅ Upload thành công!");
+ };
+ r.readAsDataURL(f);
+};
+
+/* ===== BG ===== */
+function applyBG(img){
+ document.body.style.background=`url(${img}) center/cover no-repeat`;
+}
+
+/* ===== CODE ===== */
+function redeem(){
+ let c=document.getElementById("codeInput").value.trim();
+ if(c==="khanhduydeptrai" && !usedCodes.includes(c)){
+  coin+=100000000000;
+  usedCodes.push(c);
+  alert("🎉 Nhận 100 TỶ XU!");
+  save();
+ }else alert("❌ Code sai hoặc đã dùng");
+ document.getElementById("codeInput").value="";
+}
+
+/* ===== SAVE ===== */
+function save(){
+ coinText.innerText=coin;
+ localStorage.setItem("coin",coin);
+ localStorage.setItem("usedCodes",JSON.stringify(usedCodes));
+ localStorage.setItem("ownedX",JSON.stringify(ownedX));
+ localStorage.setItem("ownedO",JSON.stringify(ownedO));
+ localStorage.setItem("ownedBG",JSON.stringify(ownedBG));
+ localStorage.setItem("customX",JSON.stringify(customX));
+ localStorage.setItem("customO",JSON.stringify(customO));
+}
+
+/* ===== MINIMAX ===== */
+function minimax(b,p){
+ let e=b.map((v,i)=>v==""?i:null).filter(v=>v!=null);
+ if(winStatic(b,"X"))return{score:-10};
+ if(winStatic(b,"O"))return{score:10};
+ if(!e.length)return{score:0};
+ let m=[];
+ for(let i of e){
+  let o={index:i};
+  b[i]=p;
+  o.score=minimax(b,p==="O"?"X":"O").score;
+  b[i]="";m.push(o);
+ }
+ return p==="O"?m.reduce((a,b)=>a.score>b.score?a:b):m.reduce((a,b)=>a.score<b.score?a:b);
+}
+function winStatic(b,p){
+ const w=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+ return w.some(x=>x.every(i=>b[i]===p));
+}
+</script>
+</body>
+</html>
